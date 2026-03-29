@@ -1,0 +1,175 @@
+'use strict';
+
+const { app, BrowserWindow, ipcMain } = require('electron');
+const { spawn } = require('child_process');
+const path = require('path');
+const http = require('http');
+
+let mainWindow = null;
+let pythonProcess = null;
+let backendPort = 64430;
+
+// ── Window ────────────────────────────────────────────────────────────────────
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 900,
+    minHeight: 600,
+    backgroundColor: '#0d0f14',
+    titleBarStyle: 'hiddenInset',
+    webPreferences: {
+      contextIsolation: true,   // REQUIRED [spec 10.1]
+      nodeIntegration: false,   // REQUIRED [spec 10.1]
+      preload: path.join(__dirname, 'preload.js'),
+    },
+  });
+
+  const uiPath = path.join(__dirname, 'src', 'index.html');
+  mainWindow.loadFile(uiPath);
+  
+  console.log('\n======================================================');
+  console.log(' ✨ UI FRONTEND LOADED ✨');
+  console.log(` 🌐 URL: file://${uiPath}`);
+  console.log('======================================================\n');
+
+  mainWindow.on('closed', () => { mainWindow = null; });
+}
+
+// ── Backend lifecycle ─────────────────────────────────────────────────────────
+
+function startBackend() {
+  return new Promise((resolve, reject) => {
+    const pythonExecutable = process.platform === 'win32' ? 'python' : 'python3';
+    const scriptPath = path.join(__dirname, '..', 'backend', 'main.py');
+
+    pythonProcess = spawn(pythonExecutable, [scriptPath], {
+      cwd: path.join(__dirname, '..'),
+    });
+
+    // Parse port from stdout [TR-3]
+    pythonProcess.stdout.on('data', (data) => {
+      const lines = data.toString().split('\n');
+      for (const line of lines) {
+        try {
+          const msg = JSON.parse(line.trim());
+          if (msg.status === 'ready' && msg.port) {
+            backendPort = msg.port;
+            resolve(msg.port);
+          }
+        } catch (_) {
+          // Ignore non-JSON stdout lines
+        }
+      }
+    });
+
+    pythonProcess.stderr.on('data', (data) => {
+      console.error('[backend]', data.toString());
+    });
+
+    pythonProcess.on('exit', (code) => {
+      console.log(`[backend] Process exited with code ${code}`);
+      pythonProcess = null;
+    });
+
+    setTimeout(() => reject(new Error('Backend startup timeout after 30s')), 30000);
+  });
+}
+
+function waitForHealthCheck(port, timeoutMs = 30000) {
+  return new Promise((resolve, reject) => {
+    const deadline = Date.now() + timeoutMs;
+
+    function poll() {
+      const req = http.get(`http://127.0.0.1:${port}/health`, (res) => {
+        if (res.statusCode === 200) return resolve();
+        if (Date.now() < deadline) return setTimeout(poll, 500);
+        reject(new Error('Health check timed out'));
+      });
+      req.on('error', () => {
+        if (Date.now() < deadline) return setTimeout(poll, 500);
+        reject(new Error('Health check timed out'));
+      });
+      req.setTimeout(1000, () => req.destroy());
+    }
+
+    poll();
+  });
+}
+
+function stopBackend() {
+  if (pythonProcess) {
+    pythonProcess.kill('SIGTERM');
+    pythonProcess = null;
+  }
+}
+
+// ── IPC: proxy API requests to Python backend ─────────────────────────────────
+
+ipcMain.handle('api-request', async (_event, { method, path: apiPath, body }) => {
+  if (!backendPort) {
+    return { error: 'Backend not ready', status: 503 };
+  }
+
+  return new Promise((resolve) => {
+    const bodyStr = body ? JSON.stringify(body) : null;
+    const options = {
+      hostname: '127.0.0.1',
+      port: backendPort,
+      path: apiPath,
+      method: method.toUpperCase(),
+      headers: {
+        'Content-Type': 'application/json',
+        ...(bodyStr ? { 'Content-Length': Buffer.byteLength(bodyStr) } : {}),
+      },
+    };
+
+    const req = http.request(options, (res) => {
+      let data = '';
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => {
+        try {
+          resolve({ data: JSON.parse(data), status: res.statusCode });
+        } catch {
+          resolve({ data, status: res.statusCode });
+        }
+      });
+    });
+
+    req.on('error', (err) => resolve({ error: err.message, status: 500 }));
+    req.setTimeout(60000, () => { req.destroy(); resolve({ error: 'Timeout', status: 408 }); });
+
+    if (bodyStr) req.write(bodyStr);
+    req.end();
+  });
+});
+
+// ── App lifecycle ─────────────────────────────────────────────────────────────
+
+app.whenReady().then(async () => {
+  try {
+    //await startBackend();
+    await waitForHealthCheck(backendPort);
+    createWindow();
+    if (mainWindow) {
+      mainWindow.webContents.send('backend-ready', { port: backendPort });
+    }
+  } catch (err) {
+    console.error('Failed to start backend:', err.message);
+    app.quit();
+  }
+});
+
+// Register stopBackend on ALL exit paths [spec 10.2]
+app.on('before-quit', stopBackend);
+app.on('window-all-closed', () => {
+  stopBackend();
+  if (process.platform !== 'darwin') app.quit();
+});
+app.on('activate', () => {
+  if (mainWindow === null) createWindow();
+});
+process.on('exit', stopBackend);
+process.on('SIGTERM', () => { stopBackend(); process.exit(0); });
+process.on('SIGINT', () => { stopBackend(); process.exit(0); });
