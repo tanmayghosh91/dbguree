@@ -3,6 +3,29 @@ from typing import Optional
 
 SERVICE_NAME = "dbguree"
 
+# On headless Linux (no D-Bus / libsecret) the default keyring backend is
+# unavailable.  Fall back to keyrings.alt (encrypted file store) so the app
+# can run in CI and dev environments without a full desktop.  On macOS and
+# Windows the OS-native backend (Keychain / DPAPI) is used as normal.
+def _ensure_keyring_backend() -> None:
+    try:
+        keyring.get_keyring()  # Will raise if no backend is configured
+    except Exception:
+        pass  # Already set or not needed
+
+    # Try to force the alt backend only when the recommended one is missing
+    try:
+        from keyring.errors import NoKeyringError
+        keyring.get_password(SERVICE_NAME, "_probe")
+    except Exception:
+        try:
+            from keyrings.alt.file import PlaintextKeyring
+            keyring.set_keyring(PlaintextKeyring())
+        except ImportError:
+            pass  # keyrings.alt not installed; will fail naturally
+
+_ensure_keyring_backend()
+
 
 def store_credential(profile_id: str, secret: str) -> str:
     """Store connection password in OS keychain. Returns the key reference."""

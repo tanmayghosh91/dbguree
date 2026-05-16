@@ -13,21 +13,21 @@ from typing import Callable, Optional
 
 MODEL_MANIFEST: dict[str, dict] = {
     "slm-sql-1.5b-q4": {
-        "url": "https://cdn.dbguree.com/models/v1/slm-sql-1.5b-q4.gguf",
+        "url": "https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
         "sha256": "PLACEHOLDER_HASH_TO_BE_FILLED_BEFORE_DISTRIBUTION",
         "size_bytes": 1_073_741_824,  # ~1 GB
         "min_ram_gb": 8,
         "description": "Qwen2.5-Coder-1.5B Q4 — default model (8 GB+ RAM)",
     },
     "slm-sql-0.5b-q4": {
-        "url": "https://cdn.dbguree.com/models/v1/slm-sql-0.5b-q4.gguf",
+        "url": "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf",
         "sha256": "PLACEHOLDER_HASH_TO_BE_FILLED_BEFORE_DISTRIBUTION",
         "size_bytes": 419_430_400,  # ~400 MB
         "min_ram_gb": 4,
         "description": "Qwen2.5-Coder-0.5B Q4 — fallback model (4–8 GB RAM)",
     },
     "nomic-embed-text-v1.5": {
-        "url": "https://cdn.dbguree.com/models/v1/nomic-embed-text-v1.5.gguf",
+        "url": "https://huggingface.co/nomic-ai/nomic-embed-text-v1.5.gguf/resolve/main/nomic-embed-text-v1.5.gguf",
         "sha256": "PLACEHOLDER_HASH_TO_BE_FILLED_BEFORE_DISTRIBUTION",
         "size_bytes": 576_716_800,  # ~550 MB
         "min_ram_gb": 4,
@@ -61,7 +61,12 @@ def download_model(
             dest_path.unlink()
             existing_size = 0
 
-    headers = {"Range": f"bytes={existing_size}-"} if existing_size > 0 else {}
+    # Prepare headers
+    headers = {}
+    if existing_size > 0:
+        headers["Range"] = f"bytes={existing_size}-"
+    # Add User-Agent for Hugging Face
+    headers["User-Agent"] = "DBGuree/1.0"
 
     with requests.get(manifest["url"], headers=headers, stream=True, timeout=60) as r:
         r.raise_for_status()

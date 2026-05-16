@@ -142,11 +142,15 @@ class ConnectionManager:
         self, profile_id: str, profile: ConnectionProfile
     ) -> None:
         """Fire-and-forget background indexing. UI polls /indexing-status."""
-        asyncio.create_task(self._index_async(profile_id, profile))
+        # Run in thread to avoid event loop errors in sync context
+        threading = __import__('threading')
+        thread = threading.Thread(target=self._index_sync, args=(profile_id, profile), daemon=True)
+        thread.start()
 
-    async def _index_async(
+    def _index_sync(
         self, profile_id: str, profile: ConnectionProfile
     ) -> None:
+        """Synchronous schema indexing that runs in a background thread."""
         indexing_status_store[profile_id] = {
             "status": IndexingStatus.IN_PROGRESS,
             "progress_pct": 0,
@@ -154,7 +158,7 @@ class ConnectionManager:
         }
         try:
             engine = self.get_engine(profile)
-            schema = await asyncio.to_thread(self._extractor.extract, engine)
+            schema = self._extractor.extract(engine)
             schema_hash = self._extractor.compute_hash(schema)
             engine.dispose()
 
@@ -162,9 +166,7 @@ class ConnectionManager:
                 {"progress_pct": 30, "message": "Indexing schema into knowledge graph..."}
             )
 
-            await asyncio.to_thread(
-                self._rag_manager.index_schema, schema, profile_id
-            )
+            self._rag_manager.index_schema(schema, profile_id)
 
             indexing_status_store[profile_id].update(
                 {"progress_pct": 70, "message": "Saving schema snapshot..."}
@@ -178,9 +180,7 @@ class ConnectionManager:
             self._schema_repo.create(snapshot)
 
             # Flag stale learned pairs if schema changed
-            await asyncio.to_thread(
-                self._rag_repo.flag_stale_pairs, profile_id, schema_hash
-            )
+            self._rag_repo.flag_stale_pairs(profile_id, schema_hash)
 
             indexing_status_store[profile_id] = {
                 "status": IndexingStatus.COMPLETE,

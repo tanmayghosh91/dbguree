@@ -9,6 +9,7 @@ import { ApproveLearnPrompt } from '../components/ApproveLearnPrompt';
 import { DestructiveWarning } from '../components/DestructiveWarning';
 import { usePlatform } from '../hooks/usePlatform';
 import { apiClient } from '../hooks/useApi';
+import { Spinner } from '../components/ui/Spinner';
 
 export function QueryPanel({ connectionId, connectionProfile, activeSessionId, revealRef }) {
   const { notify, revealQueryPanel } = useApp();

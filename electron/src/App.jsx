@@ -62,20 +62,34 @@ function IconBar({ activePanel, setActivePanel }) {
 }
 
 function MainWorkspace() {
-  const { activePanel, setActivePanel, activeConnectionId, setBackendReady } = useApp();
+  const { activePanel, setActivePanel, activeConnectionId, setActiveConnectionId, setBackendReady } = useApp();
   const { connections } = useConnectionContext();
   const { activeSession } = useChatContext();
   const { llmStatus } = useSystemInfo();
 
   const queryPanelPushRef = useRef(null);
 
-  // Listen for backend-ready event from Electron main process
+  // Listen for backend-ready event from Electron main process.
+  // In browser / dev-server mode (window.api is absent), skip straight to ready
+  // — the backend port is provided via window.__DBGUREE_PORT (set by dev-server).
   useEffect(() => {
-    window.api?.onBackendReady?.((data) => {
-      window._backendPort = data?.port;
+    if (window.api) {
+      window.api.onBackendReady?.((data) => {
+        window.__DBGUREE_PORT = data?.port;
+        setBackendReady(true);
+      });
+    } else {
+      // Browser / dev-server mode: backend is already running; just mark ready.
       setBackendReady(true);
-    });
+    }
   }, [setBackendReady]);
+
+  // Auto-select first connection if none selected
+  useEffect(() => {
+    if (connections.length > 0 && !activeConnectionId) {
+      setActiveConnectionId(connections[0].id);
+    }
+  }, [connections, activeConnectionId, setActiveConnectionId]);
 
   const activeConnection = connections.find((c) => c.id === activeConnectionId);
 

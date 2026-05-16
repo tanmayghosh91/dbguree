@@ -36,13 +36,15 @@ You are generating SQL for a {db_type} database.
 ## User question:
 {question}
 
-Respond with ONLY the following format — no extra text:
+Generate the SQL query and provide a brief explanation. Keep your response concise.
+
+Output format:
 SQL:
 ```sql
-<your SQL here>
+<SQL query>
 ```
 EXPLANATION:
-<one sentence explaining what this query does>
+<one short sentence only>
 """
 
 
@@ -133,6 +135,7 @@ class NLToSQLService:
         """
         Extract SQL and explanation from the LLM output.
         Falls back gracefully if the model doesn't follow the format exactly.
+        Trims explanation to first 20 words max to prevent rambling.
         """
         import re
 
@@ -154,7 +157,14 @@ class NLToSQLService:
             r"EXPLANATION:\s*(.*?)$", raw, re.DOTALL | re.IGNORECASE
         )
         if exp_match:
-            explanation = exp_match.group(1).strip()
+            full_explanation = exp_match.group(1).strip()
+            # Remove any instruction text that might have been included
+            full_explanation = re.sub(r'<[^>]+>', '', full_explanation).strip()
+            # Trim to first 20 words to prevent model rambling
+            words = full_explanation.split()[:20]
+            explanation = " ".join(words).strip()
+            if explanation and not explanation.endswith(('.', '!', '?')):
+                explanation += '.'
 
         if not sql:
             sql = raw.strip()

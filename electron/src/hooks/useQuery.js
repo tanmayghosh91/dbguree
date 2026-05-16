@@ -73,6 +73,7 @@ export function useQuery({ onRevealQueryPanel } = {}) {
   }) => {
     setIsExecuting(true);
     setDbMessages([]);
+    console.log('[useQuery] Executing query:', { connectionId, sql: sql.substring(0, 50), sessionId });
 
     const { data, error } = await apiClient.post('/query/execute', {
       connection_id: connectionId,
@@ -82,26 +83,31 @@ export function useQuery({ onRevealQueryPanel } = {}) {
       confirmed,
     });
 
+    console.log('[useQuery] Response:', { data, error });
     setIsExecuting(false);
 
     if (error) {
+      console.error('[useQuery] Error:', error);
       setDbMessages([{ type: 'error', text: error, time: new Date().toLocaleTimeString() }]);
       return { data: null, error };
     }
 
-    if (data.require_confirmation) {
+    if (data && data.require_confirmation) {
       setPendingConfirmation({ sql, operations: data.operations, connectionId, sessionId, messageId });
       return { data, error: null };
     }
 
-    setResults(data);
-    if (messageId) setOriginatedMessageId(messageId);
-    lastExecutedRef.current = { sql, connectionId, sessionId };
-    setDbMessages([{
-      type: 'success',
-      text: `Query executed — ${data.row_count} rows in ${data.execution_time_ms}ms`,
-      time: new Date().toLocaleTimeString(),
-    }]);
+    if (data) {
+      console.log('[useQuery] Setting results:', data.row_count, 'rows');
+      setResults(data);
+      if (messageId) setOriginatedMessageId(messageId);
+      lastExecutedRef.current = { sql, connectionId, sessionId };
+      setDbMessages([{
+        type: 'success',
+        text: `Query executed — ${data.row_count} rows in ${data.execution_time_ms}ms`,
+        time: new Date().toLocaleTimeString(),
+      }]);
+    }
     return { data, error: null };
   }, []);
 

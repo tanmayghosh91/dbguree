@@ -47,7 +47,7 @@ export function Sidebar() {
   };
 
   const handleSave = async (form) => {
-    await createConnection(form);
+    return await createConnection(form);
   };
 
   const handleTest = async (form) => {

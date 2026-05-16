@@ -39,11 +39,25 @@ export function ConnectionForm({ isOpen, onClose, onSave, onTest, initial = null
     setTestResult(result);
   };
 
+  const [saveError, setSaveError] = useState(null);
+
   const handleSave = async () => {
+    setSaveError(null);
+
+    // Client-side validation
+    if (!form.name.trim()) { setSaveError('Display Name is required.'); return; }
+    if (!form.database.trim()) { setSaveError('Database name is required.'); return; }
+    if (!form.username.trim()) { setSaveError('Username is required.'); return; }
+
     setSaving(true);
-    await onSave(form);
+    const result = await onSave(form);
     setSaving(false);
-    onClose();
+
+    if (result?.error) {
+      setSaveError(result.error);
+    } else {
+      onClose();
+    }
   };
 
   return (
@@ -145,6 +159,17 @@ export function ConnectionForm({ isOpen, onClose, onSave, onTest, initial = null
           {testResult.success
             ? `✓ Connected — ${testResult.data?.db_version} (${testResult.data?.latency_ms}ms)`
             : `✕ ${testResult.error || testResult.data?.error || 'Connection failed'}`}
+        </div>
+      )}
+
+      {saveError && (
+        <div style={{
+          padding: '7px 10px', borderRadius: 4, marginBottom: 12, fontSize: 11,
+          background: 'rgba(248,113,113,0.08)',
+          border: '1px solid rgba(248,113,113,0.3)',
+          color: 'var(--red)',
+        }}>
+          ✕ {saveError}
         </div>
       )}
 

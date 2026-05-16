@@ -29,6 +29,21 @@ function createWindow() {
   const uiPath = path.join(__dirname, 'src', 'index.html');
   mainWindow.loadFile(uiPath);
   
+  // Open DevTools for debugging
+  mainWindow.webContents.openDevTools();
+  
+  // Enable reload with F5 or Cmd+R
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.control && input.key.toLowerCase() === 'r') {
+      mainWindow.webContents.reload();
+      event.preventDefault();
+    }
+    if (input.key === 'F5') {
+      mainWindow.webContents.reload();
+      event.preventDefault();
+    }
+  });
+  
   console.log('\n======================================================');
   console.log(' ✨ UI FRONTEND LOADED ✨');
   console.log(` 🌐 URL: file://${uiPath}`);
@@ -39,13 +54,56 @@ function createWindow() {
 
 // ── Backend lifecycle ─────────────────────────────────────────────────────────
 
+function resolvePythonExecutable() {
+  if (process.platform === 'win32') return 'python';
+  // Prefer a project venv if present (macOS dev, Linux dev, or packaged).
+  // Falls back to bare python3 on PATH.
+  const fs = require('fs');
+  const candidates = [
+    path.join(__dirname, '..', '.venv', 'bin', 'python3'),
+    path.join(__dirname, '..', '.venv-linux', 'bin', 'python3'),
+    // Session-local venv used when running in sandbox / CI
+    '/sessions/laughing-adoring-wozniak/venv/bin/python3',
+  ];
+  for (const p of candidates) {
+    try {
+      fs.accessSync(p, fs.constants.X_OK);
+      console.log(`[backend] Using Python: ${p}`);
+      return p;
+    } catch (_) { /* not found or not executable */ }
+  }
+  return 'python3';
+}
+
+function resolveBackendCommand() {
+  if (app.isPackaged) {
+    if (process.platform === 'win32') {
+      // Windows packaged: embedded Python + backend source bundled as extraResources
+      const pythonExe  = path.join(process.resourcesPath, 'backend-win', 'python', 'python.exe');
+      const backendScript = path.join(process.resourcesPath, 'backend-win', 'app', 'main.py');
+      console.log(`[backend] Windows packaged — python: ${pythonExe}`);
+      return { executable: pythonExe, args: [backendScript] };
+    } else {
+      // macOS packaged: PyInstaller single-dir bundle
+      const exePath = path.join(process.resourcesPath, 'backend-dist', 'backend');
+      console.log(`[backend] macOS packaged — bundle: ${exePath}`);
+      return { executable: exePath, args: [] };
+    }
+  } else {
+    // Development mode: spawn Python directly
+    const python = resolvePythonExecutable();
+    const script = path.join(__dirname, '..', 'backend', 'main.py');
+    console.log(`[backend] Dev mode — Python: ${python}`);
+    return { executable: python, args: [script] };
+  }
+}
+
 function startBackend() {
   return new Promise((resolve, reject) => {
-    const pythonExecutable = process.platform === 'win32' ? 'python' : 'python3';
-    const scriptPath = path.join(__dirname, '..', 'backend', 'main.py');
+    const { executable, args } = resolveBackendCommand();
 
-    pythonProcess = spawn(pythonExecutable, [scriptPath], {
-      cwd: path.join(__dirname, '..'),
+    pythonProcess = spawn(executable, args, {
+      cwd: app.isPackaged ? process.resourcesPath : path.join(__dirname, '..'),
     });
 
     // Parse port from stdout [TR-3]
@@ -149,7 +207,7 @@ ipcMain.handle('api-request', async (_event, { method, path: apiPath, body }) =>
 
 app.whenReady().then(async () => {
   try {
-    //await startBackend();
+    await startBackend();
     await waitForHealthCheck(backendPort);
     createWindow();
     if (mainWindow) {
